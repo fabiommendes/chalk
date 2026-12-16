@@ -477,14 +477,15 @@ def autograde_exam(
     if not slugs:
         return report
 
-    # An attempt closed for submissions, with the newest submission of
-    # each question.
-    newest: dict[tuple[str, str], tuple[str, str]] = {}
-    for response in client.get("response", exam=exam, acceptingSubmissions=False, practice=False):
-        for sub in response.get("submissions", []):
-            key = (response["publicId"], sub["question"])
-            if key not in newest or sub["createdAt"] > newest[key][0]:
-                newest[key] = (sub["createdAt"], sub["publicId"])
+    # Whether each attempt is closed, asked one attempt at a time: the list of
+    # attempts of an exam carries every autosave and has exhausted the
+    # server's memory.
+    closed: dict[str, bool] = {}
+
+    def is_closed(response: str) -> bool:
+        if response not in closed:
+            closed[response] = not client.get(f"response/{response}")["acceptingSubmissions"]
+        return closed[response]
 
     for slug in slugs:
         item = QuestionReport(slug)
@@ -509,10 +510,15 @@ def autograde_exam(
 
             grade = partial(_grade_objective_one, client, document, item=item, dry_run=dry_run)
 
-        submissions = client.get("submission", exam=exam, question=slug, statuses=list(STATUSES))
-        for sub in submissions:
+        # The newest submission of the question in each closed graded attempt.
+        newest: dict[str, dict[str, Any]] = {}
+        for sub in client.list("submission", exam=exam, question=slug, practice=False):
+            current = newest.get(sub["response"])
+            if current is None or sub["createdAt"] > current["createdAt"]:
+                newest[sub["response"]] = sub
+        for sub in newest.values():
             sid = sub["publicId"]
-            if newest.get((sub["response"], slug), ("", ""))[1] != sid:
+            if sub["status"] not in STATUSES or not is_closed(sub["response"]):
                 continue
             if _has_human_feedback(client, sid):
                 item.human += 1
@@ -613,7 +619,7 @@ def _has_human_feedback(client: CodehoodClient, sid: str) -> bool:
     """
     return any(
         f.get("grader") and f.get("ref") != REF
-        for f in client.get(f"submission/{sid}/feedback")
+        for f in client.list(f"submission/{sid}/feedback")
         if f.get("submission", sid) == sid
     )
 

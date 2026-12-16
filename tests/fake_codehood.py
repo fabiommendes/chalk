@@ -8,8 +8,9 @@ Routes, all under `/api/course/<discipline>/<course>` and all needing
 
 - `GET  exam/<slug>`
 - `GET  question/<slug>`                                (`version` only, see `publish`)
-- `GET  response?exam=&acceptingSubmissions=&practice=`  (submissions embedded)
-- `GET  submission?exam=&question=&statuses=...`        (`statuses` repeated)
+- `GET  response?...`  refused with 500: production carries every autosave in it
+- `GET  response/<publicId>`                            (submissions embedded)
+- `GET  submission?exam=&question=&statuses=&practice=` (`statuses` repeated)
 - `GET  submission/<publicId>/feedback`
 - `PUT  submission/<publicId>/feedback`                  (upsert by `ref`)
 
@@ -226,26 +227,25 @@ class FakeCodehood:
             return send(200, {"slug": m[1], "status": "PUBLISHED", "version": self.versions[m[1]]})
 
         if method == "GET" and rest == "response":
-            out = []
-            for r in self.responses.values():
-                if (e := one("exam")) is not None and r["exam"] != e:
-                    continue
-                if (a := one("acceptingSubmissions")) is not None and str(
-                    r["acceptingSubmissions"]
-                ).lower() != a:
-                    continue
-                if (p := one("practice")) is not None and (r["practiceSession"] is not None) != (
-                    p == "true"
-                ):
-                    continue
-                subs = [s for s in self.submissions if s["response"] == r["publicId"]]
-                out.append({**r, "submissions": subs})
-            return send(200, out)
+            # Production carries every autosave of the exam in this list, and it has
+            # exhausted the server's memory: the client must not ask for it.
+            return send(500, {"code": "forbidden-in-tests", "message": "list of attempts"})
+
+        if method == "GET" and (m := re.fullmatch(r"response/([^/]+)", rest)):
+            if m[1] not in self.responses:
+                return send(404, {"code": "not-found", "message": "response"})
+            r = self.responses[m[1]]
+            subs = [s for s in self.submissions if s["response"] == r["publicId"]]
+            return send(200, {**r, "submissions": subs})
 
         if method == "GET" and rest == "submission":
             out = []
             for s in self.submissions:
                 r = self.responses[s["response"]]
+                if (p := one("practice")) is not None and (r["practiceSession"] is not None) != (
+                    p == "true"
+                ):
+                    continue
                 if (e := one("exam")) is not None and r["exam"] != e:
                     continue
                 if (q := one("question")) is not None and s["question"] != q:
@@ -253,7 +253,7 @@ class FakeCodehood:
                 if "statuses" in query and s["status"] not in query["statuses"]:
                     continue
                 out.append(s)
-            return send(200, out)
+            return send(200, page(out))
 
         if m := re.fullmatch(r"submission/([^/]+)/feedback", rest):
             sid = m[1]
@@ -261,8 +261,8 @@ class FakeCodehood:
                 return send(404, {"code": "not-found", "message": "submission"})
             if method == "GET":
                 if self.leaky_feedback:
-                    return send(200, [f for fb in self.feedback.values() for f in fb.values()])
-                return send(200, list(self.feedback.get(sid, {}).values()))
+                    return send(200, page([f for fb in self.feedback.values() for f in fb.values()]))
+                return send(200, page(list(self.feedback.get(sid, {}).values())))
             if method == "PUT":
                 return self._put(send, sid, body or {})
 
@@ -289,3 +289,8 @@ class FakeCodehood:
             if s["publicId"] == sid:
                 s["status"] = "GRADED_AUTOMATICALLY"
         send(200, self.feedback[sid][ref])
+
+
+def page(items: list[Any]) -> dict[str, Any]:
+    """A list route's answer: every item in one page, as production does for unpaged lists."""
+    return {"items": items, "next": None, "prev": None}

@@ -45,6 +45,21 @@ class CodehoodClient:
     def get(self, path: str, **query: str | bool | Sequence[str] | None) -> Any:
         return self.request("GET", path, query=query)
 
+    def list(self, path: str, **query: str | bool | Sequence[str] | None) -> list[Any]:
+        """
+        Return every item of a list route, following the `next` cursor.
+
+        A list answers `{items, next, prev}`; `after` asks for the page after a cursor.
+        """
+        items: list[Any] = []
+        after: str | None = None
+        while True:
+            page = self.get(path, **query, after=after)
+            items.extend(page["items"])
+            after = page.get("next")
+            if not after:
+                return items
+
     def put(self, path: str, body: Mapping[str, Any]) -> Any:
         return self.request("PUT", path, body=body)
 
