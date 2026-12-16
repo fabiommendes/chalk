@@ -68,9 +68,9 @@ chalk passar a depender de algo novo. O `chalk-classroom` exige um
   em `pyproject.toml`); no PyPI, `mdq` 0.2.x acompanha a spec. Não mudamos o mdq por
   causa do chalk: o chalk segue as regras dele (por exemplo, `stem`
   obrigatório).
-- `funspec` vem do checkout local `../../review/cs/funspec`. Só o perfil `funspec`
-  do motor o usa, pelo extra `chalk-grader[funspec]`. Ainda não está publicado: antes
-  de ir para o `main`, publique o funspec e faça o CI obtê-lo, como já faz com o mdq.
+- `funspec` vem do checkout local `../../review/cs/funspec`, que o CI clona do GitHub.
+  Só o perfil `funspec` do motor o usa, pelo extra `chalk-grader[funspec]`. Ainda não
+  está no PyPI: publique-o antes de lançar uma versão do `chalk-grader` com o extra.
 - `optionz` (`import opt`) e `errorz` vêm do PyPI. `opt.unpack` não existe
   lá; use `chalk.util.unpack`.
 
