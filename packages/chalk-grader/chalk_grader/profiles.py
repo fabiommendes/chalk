@@ -26,6 +26,7 @@ __all__ = [
     "read_report",
     "read_stdio_report",
     "score_report",
+    "score_results",
     "stdio_errors",
     "stdio_keys",
 ]
@@ -143,7 +144,7 @@ def score_report(
         results, errors = junit_results(src)
     except ET.ParseError as e:
         return Graded(dq.Error(), feedback=f"Invalid JUnit report: {e}")
-    return _score(expected, results, errors, extra, scorer)
+    return score_results(expected, results, errors, extra, scorer)
 
 
 def junit_results(src: str) -> tuple[dict[TestKey, str | None], list[str]]:
@@ -204,7 +205,7 @@ def read_stdio_report(
         else:
             want = (template / f"{key[1]}.out").read_text(errors="replace")
             results[key] = compare(str(case.get("output") or ""), want, mode)
-    return _score(expected, results, [], extra, scorer)
+    return score_results(expected, results, [], extra, scorer)
 
 
 def stdio_keys(src: str) -> list[TestKey]:
@@ -228,13 +229,17 @@ def stdio_errors(src: str) -> list[str | None]:
         return []
 
 
-def _score(
+def score_results(
     expected: Mapping[TestKey, str],
     results: dict[TestKey, str | None],
     errors: list[str],
     extra: Sequence[str],
     scorer: Scorer | None = None,
 ) -> Graded:
+    """
+    Score the outcome of each test, None when it passed or the failure
+    message, as score_report does for a JUnit report.
+    """
     for src in extra:
         try:
             more, _ = junit_results(src)

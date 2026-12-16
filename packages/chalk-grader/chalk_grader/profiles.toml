@@ -159,6 +159,32 @@ vars.cflags = "-O2 -Wall"
 build.command = "cc $CFLAGS -o main *.c -lm"
 env.CFLAGS = "{cflags}"
 
+[funspec]
+description = "Functions in any language of funspec, called with the cases of a .funspec file"
+trusted = [".funspec-box"]
+# {toolchain} has the paths of the language, separated by colons.
+readable = ["{cache}", "{runners}", "{toolchain}"]
+report = "funspec"
+# The expected results never reach the sandbox: the job only has the
+# signatures and the inputs, and chalk compares the results.
+hide = ["**/*.funspec", "**/*.cases.json"]
+vars.test_timeout = "2"         # seconds per call
+# The compiler and the program. The compiler of Rust takes the most.
+vars.memory_mib = "1024"
+env.PATH = "{programs}:{PATH}"
+env.MALLOC_ARENA_MAX = "2"
+# The answer file tells the language. The probes also check that the question
+# is valid and that the language is installed and can represent it.
+probe.toolchain = "{python} -I {runners}/funspec_runner.py toolchain {answer} {tests}"
+probe.programs = "{python} -I {runners}/funspec_runner.py path {answer}"
+probe.digest = "{python} -I {runners}/funspec_runner.py digest {tests}"
+prepare.commands = ["{python} -I {runners}/funspec_runner.py export {cache}/job.json {tests}"]
+build.command = "{python} -I {runners}/funspec_runner.py build {cache}/job.json .funspec-box {answer}"
+build.timeout = 120
+test.command = """\
+{python} -I {runners}/funspec_runner.py run {cache}/job.json .funspec-box "$CHALK_RESULT" \
+--timeout {test_timeout}"""
+
 [elm-test]
 description = "Elm application tested with elm-test, packages from elm.json"
 key = ["elm.json"]
