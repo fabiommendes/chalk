@@ -210,7 +210,12 @@ class Profile(BaseModel):
     ] = []
     readable: Annotated[
         list[str],
-        Field(description="Paths the sandbox mounts read only, such as the cache."),
+        Field(
+            description=(
+                "Paths the sandbox mounts read only, such as the cache. An item may have "
+                "several paths separated by colons, when a probe prints a list."
+            ),
+        ),
     ] = ["{cache}"]
     hide: Annotated[
         list[str],
@@ -252,12 +257,13 @@ class Profile(BaseModel):
     build: ProfileStep | None = None
     test: ProfileStep
     report: Annotated[
-        Literal["junit", "stdio"],
+        Literal["junit", "stdio", "funspec"],
         Field(
             description=(
-                "Format of the report the test step writes to $CHALK_RESULT: 'junit', or "
-                "'stdio' for the outputs of chalk's stdio runner, compared by chalk with the "
-                "template's .out files according to the `compare` variable."
+                "Format of the report the test step writes to $CHALK_RESULT: 'junit', 'stdio' "
+                "for the outputs of chalk's stdio runner, compared by chalk with the "
+                "template's .out files according to the `compare` variable, or 'funspec' for "
+                "the results of chalk's funspec runner, compared with the frozen cases."
             ),
         ),
     ] = "junit"

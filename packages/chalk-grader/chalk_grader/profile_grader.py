@@ -45,7 +45,7 @@ from functools import cache
 from importlib import resources
 from logging import getLogger
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ByteSize
 
@@ -79,6 +79,9 @@ from .script_runner import (
 )
 from .services import RUNNERS, Services
 from .suspicious import MAX_MATCHES, scan
+
+if TYPE_CHECKING:
+    from .funspec_report import FunspecQuestion
 
 __all__ = ["ProfileGrader", "builtin_profiles", "render", "resolve_profile", "seed_workdir"]
 
@@ -268,6 +271,7 @@ class ProfileGrader(ScriptGrader):
             variables = {
                 "template": str(template),
                 "tests": " ".join(self.tests),
+                "answer": self._answer_path(),
                 "PATH": os.environ.get("PATH", ""),
                 "python": sys.executable,
                 "runners": str(RUNNERS),
@@ -326,6 +330,9 @@ class ProfileGrader(ScriptGrader):
     def _reader(self, prepared: Prepared) -> Reader:
         expected = prepared.tests
         scorer = make_scorer(self.conf, self.task.root)
+        if self.spec.report == "funspec":
+            question = self._funspec_question()
+            return lambda path, extra: question.read_report(path, expected, extra, scorer)
         if self.spec.report == "stdio":
             template = self._template()
             mode = prepared.variables.get("compare", "lines")
@@ -358,7 +365,7 @@ class ProfileGrader(ScriptGrader):
         variables = {**prepared.variables, "workdir": str(repo.root)}
 
         if sandbox is not None:
-            readable = [Path(render(p, variables)).expanduser() for p in self.spec.readable]
+            readable = self._readable(variables)
             sandbox = replace(
                 sandbox,
                 readable=(*sandbox.readable, *readable),
@@ -413,7 +420,7 @@ class ProfileGrader(ScriptGrader):
                 self.spec.services,
                 template=self._template(),
                 render=lambda text, extra: render(text, {**variables, **extra}),
-                readable=[Path(render(p, variables)).expanduser() for p in self.spec.readable],
+                readable=self._readable(variables),
                 env={
                     "CHALK_STUDENT": env.student_id,
                     "CHALK_QUESTION": env.question_id,
@@ -495,7 +502,7 @@ class ProfileGrader(ScriptGrader):
         for name in self.spec.key:
             digest.update((template / name).read_bytes() + b"\0")
         for name in sorted(variables):
-            if name not in ("template", "PATH"):
+            if name not in ("template", "answer", "PATH"):
                 digest.update(f"{name}={variables[name]}".encode() + b"\0")
 
         root = self._cache_root()
@@ -545,15 +552,20 @@ class ProfileGrader(ScriptGrader):
         keys: list[TestKey] = []
         errors: list[str | None] = []
 
-        stdio = self.spec.report == "stdio"
-        parse = stdio_keys if stdio else junit_keys
+        question = self._funspec_question() if self.spec.report == "funspec" else None
 
         def collect(path: Path, extra: Sequence[str]) -> Graded:
             if path.stat().st_size <= MAX_RESULT_SIZE:
                 text = path.read_text(errors="replace")
-                keys.extend(parse(text))
-                if stdio:
+                if question is not None:
+                    results = question.results(text)
+                    keys.extend(results)
+                    errors.extend(results.values())
+                elif self.spec.report == "stdio":
+                    keys.extend(stdio_keys(text))
                     errors.extend(stdio_errors(text))
+                else:
+                    keys.extend(junit_keys(text))
             for src in extra:
                 keys.extend(junit_keys(src))
             return Graded(Fraction(1))
@@ -604,7 +616,26 @@ class ProfileGrader(ScriptGrader):
                 f"every case of the reference run of the {self.name} profile fails, "
                 f"such as: {errors[0]}"
             )
-        return {key: key[1] if key[0] == "stdio" else "::".join(key) for key in dict.fromkeys(keys)}
+        return {
+            key: key[1] if key[0] in ("stdio", "funspec") else "::".join(key)
+            for key in dict.fromkeys(keys)
+        }
+
+    def _funspec_question(self) -> FunspecQuestion:
+        try:
+            from .funspec_report import FunspecQuestion
+        except ModuleNotFoundError as e:
+            raise PrepareError(
+                f"the {self.name} profile needs funspec: install chalk-grader[funspec]"
+            ) from e
+        return FunspecQuestion.load(self._template(), self.tests)
+
+    def _readable(self, variables: Mapping[str, str]) -> list[Path]:
+        return [
+            Path(path).expanduser()
+            for item in self.spec.readable
+            for path in render(item, variables).split(os.pathsep)
+        ]
 
     def _env(self, variables: Mapping[str, str]) -> dict[str, str | None]:
         env: dict[str, str | None] = {k: render(v, variables) for k, v in self.spec.env.items()}

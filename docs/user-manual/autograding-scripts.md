@@ -193,6 +193,7 @@ runtime understands, so that a test that takes too much fails on its own:
 |---|---|---|
 | `python-pytest` | 1 GiB | none |
 | `stdio`, `c-stdio` | 512 MiB | none |
+| `funspec` | 1 GiB | none; the limit applies to the build and to the calls |
 | `elm-test` | 512 MiB | heap of node |
 | `prolog-plunit` | 512 MiB | stacks of each test, 5/8 of the memory |
 | `c-make` | 1 GiB | none: AddressSanitizer reserves terabytes |
@@ -504,6 +505,59 @@ questions:
 `cc -O2 -Wall -o main *.c -lm` (`vars.cflags` changes the flags), and a
 compiler error is a build error.
 
+## Functions in several languages
+
+The `funspec` profile calls the functions of the answer with the cases of a
+`.funspec` file and compares what they return. The same file grades answers
+in Python, C, Prolog, Elm, TypeScript and Rust. It needs the `funspec`
+package: install `chalk-grader[funspec]`.
+
+```
+final-exam/
+└── q4/
+    ├── template/
+    │   └── tests/
+    │       ├── media.funspec
+    │       └── media.cases.json
+    └── solution/
+        └── media.py
+```
+
+```
+# media.funspec
+fn media(notas: [f64 in 0..10] len 1..1000) -> f64
+
+media([7, 8]) ==> 7.5
+media($) ==> reference times 30
+```
+
+`media.cases.json` has the inputs that funspec drew and the right results.
+Create it with the reference solution, and again after changing the spec:
+
+```sh
+funspec freeze tests/media.funspec media.py -o tests/media.cases.json
+```
+
+```yaml
+questions:
+  - id: q4
+    type: repo
+    autograder:
+      profile: funspec
+      answer: media.py       # the extension selects the language
+      vars:
+        test_timeout: "1"    # seconds per call, default 2
+```
+
+- The tests directory has exactly one `.funspec` file. Each line with a case
+  is a test.
+- An answer that does not compile or has the wrong signature is a build
+  error. In Python and Prolog, an answer that cannot be loaded fails every
+  test.
+- After a crash or a timeout, the other inputs of the same line do not run.
+- Neither file reaches the sandbox: the student's program only sees the
+  inputs. Chalk compares the results outside the sandbox.
+
 ## C projects with make
 
 The `c-make` profile builds the test program with the template's
@@ -594,7 +648,7 @@ code or the output of the program.
 
 ## Scoring
 
-Profiles that report per-test results (JUnit reports and `stdio`) score the
+Profiles that report per-test results (JUnit reports, `stdio` and `funspec`) score the
 fraction of expected tests that passed. The expected tests are the ones the
 reference solution runs. `autograder.scoring` changes that:
 
@@ -686,19 +740,19 @@ env.PYTHONHASHSEED = "42"
 | `probe` | Variables set from the output of commands run outside the sandbox, such as the path of a toolchain. |
 | `env` | Environment variables of every step. |
 | `unset` | Environment variables removed in every step. |
-| `readable` | Paths the sandbox mounts read only (default `["{cache}"]`). Needed for paths under hidden directories such as the home directory. |
+| `readable` | Paths the sandbox mounts read only (default `["{cache}"]`). Needed for paths under hidden directories such as the home directory. An item may have several paths separated by colons. |
 | `files` | Files written to the cache: name and content. |
 | `hide` | Glob patterns of files removed from the working directory before the build, such as `**/*.out`. |
 | `vars` | Variables for the other keys. The `vars` option of a question overrides them. |
 | `prepare.commands` | Commands that fill the cache, run once outside the sandbox and with the network on, in a copy of the template with the solution. |
 | `build.command` | Optional build step. A failure is a build error. `build.seed` copies cache paths to the working directory first. |
 | `test.command` | Test step. It writes a JUnit report to `$CHALK_RESULT`. |
-| `report` | `junit` (default), or `stdio` for the report of chalk's stdio runner. |
+| `report` | `junit` (default), `stdio` for the report of chalk's stdio runner, or `funspec` for the one of chalk's funspec runner. |
 | `suspicious` | Signs of tampering searched in the student's files, as `glob -> {reason = regex}`. Matches become notes for the teacher. See [Tampering with the report](#tampering-with-the-report). |
 | `services` | Servers the student's code talks to during the test step. See [Services](#services). |
 
 Strings can use the variables `{cache}`, `{template}`, `{workdir}`,
-`{tests}`, `{PATH}`, `{python}` (the Python running chalk), `{runners}`
+`{tests}`, `{answer}`, `{PATH}`, `{python}` (the Python running chalk), `{runners}`
 (the directory with chalk's runners and `chalk_test.h`), the `vars` and
 the probe names. Commands get them shell-quoted,
 so `{cache}/run.sh` is safe with spaces. Unknown names such as `${HOME}`
